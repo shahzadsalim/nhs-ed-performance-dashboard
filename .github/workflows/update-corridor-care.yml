@@ -1,0 +1,47 @@
+name: Update NHS Corridor Care Data
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-source:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check NHS England data availability
+        run: |
+          python - <<'PY'
+          import urllib.request
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+
+          url = "https://www.england.nhs.uk/statistics/statistical-work-areas/corridor-care-urgent-and-emergency-care-daily-situation-reports/"
+
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.files = set()
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      href = dict(attrs).get("href", "")
+                      if href.lower().split("?")[0].endswith(".xlsx"):
+                          self.files.add(urljoin(url, href))
+
+          with urllib.request.urlopen(url, timeout=60) as response:
+              page = response.read().decode("utf-8")
+
+          parser = Links()
+          parser.feed(page)
+
+          if not parser.files:
+              raise RuntimeError("No Excel files found")
+
+          for link in sorted(parser.files):
+              print(link)
+
+          print("Excel files found:", len(parser.files))
+          PY
