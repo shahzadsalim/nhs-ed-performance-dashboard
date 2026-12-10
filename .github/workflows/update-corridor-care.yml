@@ -11,37 +11,23 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check NHS England data availability
+      - name: Download NHS England Excel file
         run: |
           python - <<'PY'
           import urllib.request
-          from html.parser import HTMLParser
-          from urllib.parse import urljoin
+          import zipfile
+          import io
 
-          url = "https://www.england.nhs.uk/statistics/statistical-work-areas/corridor-care-urgent-and-emergency-care-daily-situation-reports/"
+          url = "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/Corridor-Care-Publication-2026.11-November-prov-v1.xlsx"
 
-          class Links(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.files = set()
+          with urllib.request.urlopen(url, timeout=90) as response:
+              data = response.read()
+              print("HTTP status:", response.status)
+              print("Downloaded bytes:", len(data))
 
-              def handle_starttag(self, tag, attrs):
-                  if tag == "a":
-                      href = dict(attrs).get("href", "")
-                      if href.lower().split("?")[0].endswith(".xlsx"):
-                          self.files.add(urljoin(url, href))
+          with zipfile.ZipFile(io.BytesIO(data)) as workbook:
+              if "xl/workbook.xml" not in workbook.namelist():
+                  raise RuntimeError("Invalid Excel workbook")
 
-          with urllib.request.urlopen(url, timeout=60) as response:
-              page = response.read().decode("utf-8")
-
-          parser = Links()
-          parser.feed(page)
-
-          if not parser.files:
-              raise RuntimeError("No Excel files found")
-
-          for link in sorted(parser.files):
-              print(link)
-
-          print("Excel files found:", len(parser.files))
+          print("SUCCESS: NHS England Excel file downloaded and validated.")
           PY
