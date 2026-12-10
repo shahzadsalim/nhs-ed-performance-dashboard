@@ -77,11 +77,28 @@ def read_sheet(sheet, month, ward=False):
         raise ValueError(f'Unexpected national coverage: {len(result)} providers')
     return result
 
+def national_total(sheet, metric):
+    """Use the official England summary cell, not a sum of provider means."""
+    rows = list(sheet.values)
+    cols = [i for r in rows[:25] for i, v in enumerate(r)
+            if normal(v).startswith('monthly average' + metric)]
+    if len(set(cols)) != 1:
+        raise ValueError(f'Unknown national metric layout: {metric}')
+    matches = [r for r in rows[:40] if normal(r[4] if len(r)>4 else None) == 'england (all acute trusts)']
+    if len(matches) != 1:
+        raise ValueError(f'Official England summary not found in {sheet.title}')
+    total = number(matches[0][cols[0]])
+    if total is None:
+        raise ValueError(f'National total missing for {metric}')
+    return total
+
 def parse(blob, month, provisional, source):
     wb=load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
     try:
         ed=read_sheet(wb['CC ED Activity'], month)
         ward=read_sheet(wb['CC In Hospital'], month, True)
+        national_ed=national_total(wb['CC ED Activity'], 'corridorcare_ed')
+        national_ward=national_total(wb['CC In Hospital'], 'corridorcare_bed_total')
     finally:
         wb.close()
     if set(ed)!=set(ward):
@@ -92,7 +109,7 @@ def parse(blob, month, provisional, source):
         if any(r[k]!=w[k] for k in ('name','region','system')):
             raise ValueError(f'Metadata mismatch for {code}')
         r.update({k:w[k] for k in ('ward','ward_adult','ward_paediatric')})
-        r.update(comparable=False, provisional=provisional, source_url=source)
+        r.update(comparable=False, provisional=provisional, source_url=source, national_ed=national_ed, national_ward=national_ward)
         records.append(r)
     for metric in ('ed','ward'):
         if sum(r[metric] is not None for r in records)<100:
@@ -150,9 +167,30 @@ def main():
         month=f'{year}-{mo:02d}'
         existing=by_month.get(month,[])
         # Already imported final figures are retained. Revisit provisional data.
-        if not existing or any(r.get('provisional',True) for r in existing):
+        needs_totals = bool(existing) and any(r.get('national_ed') is None or r.get('national_ward') is None for r in existing)
+        existing_final = bool(existing) and all(r.get('provisional') is False for r in existing)
+        # Backfill official national totals using the already verified source URL.
+        if needs_totals:
+            urls = {r.get('source_url') for r in existing}
+            if len(urls)==1:
+                source=next(iter(urls))
+                if isinstance(source,str) and source.startswith(BASE):
+                    try:
+                        blob=download(source)
+                        if blob is None: raise ValueError('Existing source unavailable')
+                        records=parse(blob,month,not existing_final,source)
+                        by_month[month]=records
+                        existing=records
+                        needs_totals=False
+                        found+=1
+                        print(f'Added official national totals for {month}',flush=True)
+                    except Exception as exc:
+                        errors.append(f'{source}: {exc}')
+        if not existing or needs_totals or any(r.get('provisional',True) for r in existing):
             for status,url in candidates(year,mo,today):
-                if existing and status=='prov' and all(r.get('source_url') for r in existing):
+                if existing_final and status=='prov':
+                    break
+                if existing and not needs_totals and status=='prov' and all(r.get('source_url') for r in existing):
                     # Avoid replacing already published provisional data with an older version.
                     break
                 try:
