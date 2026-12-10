@@ -2,32 +2,47 @@ name: Update NHS Corridor Care Data
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '35 10 * * *'
 
 permissions:
-  contents: read
+  contents: write
+  pages: write
+
+concurrency:
+  group: corridor-care-update
+  cancel-in-progress: false
 
 jobs:
-  check-source:
+  update-corridor-care:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
-      - name: Download NHS England Excel file
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install openpyxl
+
+      - name: Import NHS corridor care figures
+        run: python update_corridor_care.py
+
+      - name: Save updated figures
         run: |
-          python - <<'PY'
-          import urllib.request
-          import zipfile
-          import io
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add corridor-care-data.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update NHS corridor care figures"
+            git pull --rebase origin main
+            git push origin main
+          fi
 
-          url = "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/Corridor-Care-Publication-2026.11-November-prov-v1.xlsx"
-
-          with urllib.request.urlopen(url, timeout=90) as response:
-              data = response.read()
-              print("HTTP status:", response.status)
-              print("Downloaded bytes:", len(data))
-
-          with zipfile.ZipFile(io.BytesIO(data)) as workbook:
-              if "xl/workbook.xml" not in workbook.namelist():
-                  raise RuntimeError("Invalid Excel workbook")
-
-          print("SUCCESS: NHS England Excel file downloaded and validated.")
-          PY
+      - name: Refresh live website
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api --method POST "repos/${GITHUB_REPOSITORY}/pages/builds"
