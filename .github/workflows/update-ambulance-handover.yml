@@ -11,37 +11,31 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check NHS England ambulance data
+      - name: Download NHS England ambulance data
         run: |
           python - <<'PY'
           import urllib.request
-          from html.parser import HTMLParser
-          from urllib.parse import urljoin
+          import zipfile
+          import io
 
-          url = "https://www.england.nhs.uk/statistics/statistical-work-areas/ambulance-quality-indicators/ambulance-management-information/"
+          urls = [
+              "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/Handover-time-series-to-20261130-reh02.xlsx",
+              "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/DAC-Handovers-Nov-2026-kq0j4.xlsx"
+          ]
 
-          class Links(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.files = set()
+          for url in urls:
+              print("Downloading:", url)
 
-              def handle_starttag(self, tag, attrs):
-                  if tag == "a":
-                      href = dict(attrs).get("href", "")
-                      if "handover" in href.lower() and href.lower().split("?")[0].endswith(".xlsx"):
-                          self.files.add(urljoin(url, href))
+              with urllib.request.urlopen(url, timeout=90) as response:
+                  data = response.read()
+                  print("HTTP status:", response.status)
+                  print("Downloaded bytes:", len(data))
 
-          with urllib.request.urlopen(url, timeout=90) as response:
-              page = response.read().decode("utf-8")
+              with zipfile.ZipFile(io.BytesIO(data)) as workbook:
+                  if "xl/workbook.xml" not in workbook.namelist():
+                      raise RuntimeError("Invalid Excel workbook")
 
-          parser = Links()
-          parser.feed(page)
+              print("SUCCESS: Excel file validated.")
 
-          if not parser.files:
-              raise RuntimeError("No handover Excel files found")
-
-          for link in sorted(parser.files):
-              print(link)
-
-          print("Handover Excel files found:", len(parser.files))
+          print("Both ambulance handover files downloaded successfully.")
           PY
