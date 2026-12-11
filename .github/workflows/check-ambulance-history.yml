@@ -1,0 +1,44 @@
+name: Check Ambulance Historical Data
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install openpyxl requests
+
+      - name: Inspect historical workbooks
+        run: |
+          python <<'PY'
+          import requests, io
+          from openpyxl import load_workbook
+
+          base = "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/"
+          files = {
+              "May": "06/DAC-Handovers-May-2026-k58VJ-1.xlsx",
+              "June": "07/DAC-Handovers-June-2026-1nw41.xlsx",
+              "July": "08/DAC-Handovers-July-2026-sdf64.xlsx",
+              "August": "09/DAC-Handovers-Aug-2026-fgd67.xlsx"
+          }
+
+          for month, path in files.items():
+              print("\nMONTH:", month)
+              try:
+                  r = requests.get(base + path, timeout=90)
+                  r.raise_for_status()
+                  wb = load_workbook(io.BytesIO(r.content), read_only=True, data_only=True)
+                  print("WORKSHEETS:", wb.sheetnames)
+                  for sheet in wb:
+                      print("SHEET:", sheet.title)
+                      for row in sheet.iter_rows(max_row=15, values_only=True):
+                          print(row)
+                  wb.close()
+              except Exception as e:
+                  print("ERROR:", e)
+          PY
