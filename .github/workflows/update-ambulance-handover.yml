@@ -1,0 +1,47 @@
+name: Update NHS Ambulance Handover Data
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-source:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check NHS England ambulance data
+        run: |
+          python - <<'PY'
+          import urllib.request
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+
+          url = "https://www.england.nhs.uk/statistics/statistical-work-areas/ambulance-quality-indicators/ambulance-management-information/"
+
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.files = set()
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      href = dict(attrs).get("href", "")
+                      if "handover" in href.lower() and href.lower().split("?")[0].endswith(".xlsx"):
+                          self.files.add(urljoin(url, href))
+
+          with urllib.request.urlopen(url, timeout=90) as response:
+              page = response.read().decode("utf-8")
+
+          parser = Links()
+          parser.feed(page)
+
+          if not parser.files:
+              raise RuntimeError("No handover Excel files found")
+
+          for link in sorted(parser.files):
+              print(link)
+
+          print("Handover Excel files found:", len(parser.files))
+          PY
