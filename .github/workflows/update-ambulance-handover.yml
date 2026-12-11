@@ -7,35 +7,38 @@ permissions:
   contents: read
 
 jobs:
-  check-source:
+  discover-files:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download NHS England ambulance data
+      - name: Discover NHS England handover files
         run: |
           python - <<'PY'
           import urllib.request
-          import zipfile
-          import io
+          import urllib.parse
+          import json
 
-          urls = [
-              "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/Handover-time-series-to-20261130-reh02.xlsx",
-              "https://www.england.nhs.uk/statistics/wp-content/uploads/sites/2/2026/12/DAC-Handovers-Nov-2026-kq0j4.xlsx"
-          ]
+          base = "https://www.england.nhs.uk/statistics/wp-json/wp/v2/media"
 
-          for url in urls:
-              print("Downloading:", url)
+          for term in ["DAC-Handovers", "Handover-time-series"]:
+              query = urllib.parse.urlencode({
+                  "search": term,
+                  "per_page": 20
+              })
 
-              with urllib.request.urlopen(url, timeout=90) as response:
-                  data = response.read()
-                  print("HTTP status:", response.status)
-                  print("Downloaded bytes:", len(data))
+              with urllib.request.urlopen(base + "?" + query, timeout=90) as response:
+                  records = json.load(response)
 
-              with zipfile.ZipFile(io.BytesIO(data)) as workbook:
-                  if "xl/workbook.xml" not in workbook.namelist():
-                      raise RuntimeError("Invalid Excel workbook")
+              links = [
+                  r["source_url"] for r in records
+                  if r.get("source_url", "").lower().endswith(".xlsx")
+              ]
 
-              print("SUCCESS: Excel file validated.")
+              if not links:
+                  raise RuntimeError("No files found for " + term)
 
-          print("Both ambulance handover files downloaded successfully.")
+              for link in links:
+                  print(link)
+
+          print("SUCCESS: Handover file discovery completed.")
           PY
