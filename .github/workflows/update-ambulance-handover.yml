@@ -9,36 +9,48 @@ permissions:
 jobs:
   discover-files:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
-      - name: Discover NHS England handover files
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install browser tools
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Find ambulance handover files
         run: |
           python - <<'PY'
-          import urllib.request
-          import urllib.parse
-          import json
+          from playwright.sync_api import sync_playwright
 
-          base = "https://www.england.nhs.uk/statistics/wp-json/wp/v2/media"
+          url = "https://www.england.nhs.uk/statistics/statistical-work-areas/ambulance-quality-indicators/ambulance-management-information/"
 
-          for term in ["DAC-Handovers", "Handover-time-series"]:
-              query = urllib.parse.urlencode({
-                  "search": term,
-                  "per_page": 20
-              })
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              page.goto(url, timeout=90000)
+              page.wait_for_timeout(10000)
 
-              with urllib.request.urlopen(base + "?" + query, timeout=90) as response:
-                  records = json.load(response)
+              links = page.locator("a[href]").evaluate_all(
+                  "(elements) => elements.map(a => a.href)"
+              )
 
-              links = [
-                  r["source_url"] for r in records
-                  if r.get("source_url", "").lower().endswith(".xlsx")
-              ]
+              files = sorted(set(
+                  link for link in links
+                  if "handover" in link.lower()
+                  and ".xlsx" in link.lower()
+              ))
 
-              if not links:
-                  raise RuntimeError("No files found for " + term)
-
-              for link in links:
+              for link in files:
                   print(link)
 
-          print("SUCCESS: Handover file discovery completed.")
+              browser.close()
+
+              if not files:
+                  raise RuntimeError("No handover files discovered")
+
+              print("SUCCESS:", len(files), "files found")
           PY
