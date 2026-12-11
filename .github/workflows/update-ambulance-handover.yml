@@ -2,55 +2,49 @@ name: Update NHS Ambulance Handover Data
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '45 11 * * *'
 
 permissions:
-  contents: read
+  contents: write
+  pages: write
+
+concurrency:
+  group: ambulance-handover-update
+  cancel-in-progress: false
 
 jobs:
-  discover-files:
+  update-ambulance-handover:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
 
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install browser tools
+      - name: Install dependencies
         run: |
-          pip install playwright
+          pip install openpyxl playwright
           playwright install --with-deps chromium
 
-      - name: Find ambulance handover files
+      - name: Import ambulance handover figures
+        run: python update_ambulance_handover.py
+
+      - name: Save updated figures
         run: |
-          python - <<'PY'
-          from playwright.sync_api import sync_playwright
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ambulance-handover-data.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update NHS ambulance handover figures"
+            git pull --rebase origin main
+            git push origin main
+          fi
 
-          url = "https://www.england.nhs.uk/statistics/statistical-work-areas/ambulance-quality-indicators/ambulance-management-information/"
-
-          with sync_playwright() as p:
-              browser = p.chromium.launch(headless=True)
-              page = browser.new_page()
-              page.goto(url, timeout=90000)
-              page.wait_for_timeout(10000)
-
-              links = page.locator("a[href]").evaluate_all(
-                  "(elements) => elements.map(a => a.href)"
-              )
-
-              files = sorted(set(
-                  link for link in links
-                  if "handover" in link.lower()
-                  and ".xlsx" in link.lower()
-              ))
-
-              for link in files:
-                  print(link)
-
-              browser.close()
-
-              if not files:
-                  raise RuntimeError("No handover files discovered")
-
-              print("SUCCESS:", len(files), "files found")
-          PY
+      - name: Refresh live website
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api --method POST "repos/${GITHUB_REPOSITORY}/pages/builds"
